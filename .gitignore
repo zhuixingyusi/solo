@@ -1,0 +1,13 @@
+RoadTripUE/Binaries/
+RoadTripUE/Intermediate/
+RoadTripUE/Saved/
+RoadTripUE/DerivedDataCache/
+RoadTripUE/.vs/
+RoadTripUE/*.sln
+RoadTrip/Library/
+RoadTrip/Temp/
+RoadTrip/Obj/
+RoadTrip/Logs/
+RoadTrip/UserSettings/
+RoadTrip/Build/
+*.log
