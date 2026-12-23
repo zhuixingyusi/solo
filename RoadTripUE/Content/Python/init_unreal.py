@@ -52,6 +52,9 @@ def game_world():
             pawn = unreal.GameplayStatics.get_player_pawn(world, 0)
             if pawn:
                 return world
+            pawns = unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Pawn)
+            if pawns:
+                return world
             fallback = world
     except Exception as exc:
         unreal.log_warning("RoadTrip world lookup failed: {0}".format(exc))
@@ -83,6 +86,7 @@ SUMMON = {
     "DirectionalLight": "DirectionalLight",
     "SkyLight": "SkyLight",
     "ExponentialHeightFog": "ExponentialHeightFog",
+    "CameraActor": "CameraActor",
 }
 
 
@@ -124,7 +128,19 @@ def spawn_mesh(world, mesh_path, location, rotation, scale, color, collision=Tru
 
 
 def spawn_location():
-    return unreal.Vector(SPAWN.x, SPAWN.y, height_at(SPAWN.x, SPAWN.y) + 160.0)
+    return unreal.Vector(SPAWN.x, SPAWN.y, height_at(SPAWN.x, SPAWN.y) + 220.0)
+
+
+def apply_weather_look(world):
+    fogs = unreal.GameplayStatics.get_all_actors_of_class(world, unreal.ExponentialHeightFog)
+    density = {"clear": 0.012, "rain": 0.035, "fog": 0.085}[STATE["weather"]]
+    for fog in fogs:
+        try:
+            comp = fog.get_component_by_class(unreal.ExponentialHeightFogComponent)
+            if comp:
+                comp.set_fog_density(density)
+        except Exception:
+            pass
 
 
 def place_car(pawn):
@@ -157,21 +173,44 @@ def hide_template(world):
 
 def find_labeled(world, label):
     for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
-        if actor.get_actor_label() == label:
+        try:
+            if actor.get_actor_label() == label:
+                return actor
+        except Exception:
+            pass
+        if label in actor.get_name():
             return actor
     return None
 
 
+def is_formal_map(world):
+    if world and "Lvl_RoadTrip" in world.get_name():
+        return True
+    return find_labeled(world, "RoadTripTerrain") is not None or find_labeled(world, "RoadTripSpawnPad") is not None
+
+
+def hide_template_in_game(world):
+    keep = ("Sky", "Atmosphere", "Cloud", "Fog", "Light", "PlayerStart", "PostProcess")
+    for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        label = ""
+        try:
+            label = actor.get_actor_label()
+        except Exception:
+            label = actor.get_name()
+        cls = actor.get_class().get_name()
+        if "RoadTrip" in label or "RoadTrip" in actor.get_name():
+            continue
+        if any(k in cls or k in label or k in actor.get_name() for k in keep):
+            continue
+        if "Landscape" in cls or cls in ("StaticMeshActor", "Brush") or "Spline" in cls:
+            actor.set_actor_hidden_in_game(True)
+            actor.set_actor_enable_collision(False)
+
+
 def bind_formal_map(world):
+    hide_template_in_game(world)
     lights = unreal.GameplayStatics.get_all_actors_of_class(world, unreal.DirectionalLight)
     STATE["sun"] = lights[0] if lights else None
-    if STATE["sun"]:
-        try:
-            comp = STATE["sun"].get_component_by_class(unreal.DirectionalLightComponent)
-            if comp:
-                comp.set_mobility(unreal.ComponentMobility.MOVABLE)
-        except Exception:
-            pass
     STATE["barrier"] = find_labeled(world, "RoadTripFloodBarrier")
     STATE["water"] = find_labeled(world, "RoadTripFloodWater")
     if STATE["barrier"]:
@@ -185,11 +224,22 @@ def bind_formal_map(world):
         pad.set_actor_enable_collision(False)
     pawn = unreal.GameplayStatics.get_player_pawn(world, 0)
     place_car(pawn)
+    pc = unreal.GameplayStatics.get_player_controller(world, 0)
+    STATE["follow_cam"] = spawn_class(
+        world,
+        unreal.CameraActor,
+        unreal.Vector(SPAWN.x - 1100.0, SPAWN.y, height_at(SPAWN.x, SPAWN.y) + 520.0),
+        unreal.Rotator(roll=0.0, pitch=-16.0, yaw=0.0),
+    )
+    if STATE["follow_cam"]:
+        STATE["follow_cam"].set_actor_label("RoadTripFollowCam")
+        if pc:
+            pc.set_view_target_with_blend(STATE["follow_cam"], 0.0)
     STATE["spawn_hold"] = 1.6
     cmd = unreal.SystemLibrary.get_command_line()
     STATE["capture"] = "RoadTripCapture" in cmd
+    STATE["autodrive"] = "RoadTripDrive" in cmd or STATE["capture"]
     STATE["built"] = True
-    STATE["follow_cam"] = None
     unreal.log("RoadTrip formal map ready sun={0} barrier={1}".format(
         STATE["sun"].get_name() if STATE["sun"] else "None",
         STATE["barrier"].get_name() if STATE["barrier"] else "None",
@@ -204,11 +254,11 @@ def update_follow_camera(world, pawn):
     yaw = pawn.get_actor_rotation().yaw
     rad = math.radians(yaw)
     cam.set_actor_location(
-        unreal.Vector(loc.x - math.cos(rad) * 800.0, loc.y - math.sin(rad) * 800.0, loc.z + 320.0),
+        unreal.Vector(loc.x - math.cos(rad) * 1100.0, loc.y - math.sin(rad) * 1100.0, loc.z + 420.0),
         False,
         True,
     )
-    cam.set_actor_rotation(unreal.Rotator(-14.0, yaw, 0.0), True)
+    cam.set_actor_rotation(unreal.Rotator(roll=0.0, pitch=-16.0, yaw=yaw), True)
     pc = unreal.GameplayStatics.get_player_controller(world, 0)
     if pc:
         pc.set_view_target_with_blend(cam, 0.0)
@@ -217,8 +267,9 @@ def update_follow_camera(world, pawn):
 def build_world(world):
     pawn = unreal.GameplayStatics.get_player_pawn(world, 0)
     unreal.log("RoadTrip build world={0} pawn={1}".format(world.get_name(), pawn.get_name() if pawn else "None"))
-    if find_labeled(world, "RoadTripSpawnPad"):
+    if is_formal_map(world):
         bind_formal_map(world)
+        apply_weather_look(world)
         return
     hide_template(world)
     STATE["sun"] = spawn_class(world, unreal.DirectionalLight, unreal.Vector(0, 0, 4000), unreal.Rotator(-40, 35, 0))
@@ -265,6 +316,7 @@ def build_world(world):
 
     cmd = unreal.SystemLibrary.get_command_line()
     STATE["capture"] = "RoadTripCapture" in cmd
+    STATE["autodrive"] = "RoadTripDrive" in cmd or STATE["capture"]
     STATE["built"] = True
     unreal.log("RoadTrip slice world built")
 
@@ -348,8 +400,28 @@ def tick_inner(dt):
     world = game_world()
     if not world:
         return
+    if not STATE.get("editor_view_set"):
+        try:
+            editor_world = unreal.EditorLevelLibrary.get_editor_world()
+        except Exception:
+            editor_world = None
+        if editor_world and "Lvl_RoadTrip" in editor_world.get_name() and not unreal.GameplayStatics.get_player_pawn(editor_world, 0):
+            unreal.EditorLevelLibrary.set_level_viewport_camera_info(
+                unreal.Vector(18800.0, 20250.0, 620.0),
+                unreal.Rotator(roll=0.0, pitch=-14.0, yaw=0.0),
+            )
+            STATE["editor_view_set"] = True
     if not STATE["built"]:
         pawn = unreal.GameplayStatics.get_player_pawn(world, 0)
+        pc = unreal.GameplayStatics.get_player_controller(world, 0)
+        if not pawn and pc:
+            try:
+                pawn = pc.get_pawn()
+            except Exception:
+                pawn = None
+        if not pawn:
+            pawns = unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Pawn)
+            pawn = pawns[0] if pawns else None
         if not pawn:
             return
         try:
@@ -396,6 +468,10 @@ def tick_inner(dt):
                 STATE["fuel"] = 8.0
 
     if pawn:
+        pass
+        if not STATE.get("follow_cam"):
+            STATE["follow_cam"] = find_labeled(world, "RoadTripFollowCam")
+        update_follow_camera(world, pawn)
         if STATE["spawn_hold"] > 0.0:
             STATE["spawn_hold"] -= dt
             place_car(pawn)
@@ -408,7 +484,7 @@ def tick_inner(dt):
                     move.set_throttle_input(0.0)
             except Exception:
                 pass
-        if not find_labeled(world, "RoadTripSpawnPad"):
+        if not is_formal_map(world):
             stream_tiles(world, pawn.get_actor_location())
         speed = pawn.get_velocity().length()
         STATE["fuel"] = max(0.0, STATE["fuel"] - dt * (0.04 + speed * 0.00002))
@@ -441,6 +517,7 @@ def tick_inner(dt):
             pawn.add_movement_input(pawn.get_actor_forward_vector(), 1.0, False)
 
     update_flood(dt)
+    apply_weather_look(world)
     if STATE["sun"]:
         pitch = (STATE["time"] / 24.0) * 360.0 - 90.0
         STATE["sun"].set_actor_rotation(unreal.Rotator(pitch, 35.0, 0.0), False)
@@ -456,6 +533,24 @@ def tick_inner(dt):
     if STATE["save_timer"] > 4.0:
         STATE["save_timer"] = 0.0
         save_state(pawn)
+
+    if "RoadTripShot" in unreal.SystemLibrary.get_command_line():
+        STATE["capture_t"] += dt
+        if STATE["capture_t"] > 6.0 and STATE["capture_step"] == 0:
+            cap_dir = os.path.join(unreal.Paths.project_saved_dir(), "Capture")
+            os.makedirs(cap_dir, exist_ok=True)
+            unreal.SystemLibrary.execute_console_command(world, "HighResShot 1600x900 filename={0}".format(os.path.join(cap_dir, "formal_spawn.png").replace("\\", "/")))
+            STATE["capture_step"] = 1
+        elif STATE["capture_t"] > 10.0 and STATE["capture_step"] == 1:
+            cap_dir = os.path.join(unreal.Paths.project_saved_dir(), "Capture")
+            unreal.SystemLibrary.execute_console_command(world, "HighResShot 1600x900 filename={0}".format(os.path.join(cap_dir, "formal_drive.png").replace("\\", "/")))
+            STATE["capture_step"] = 2
+        elif STATE["capture_t"] > 12.0 and STATE["capture_step"] == 2:
+            loc = pawn.get_actor_location() if pawn else unreal.Vector()
+            with open(os.path.join(unreal.Paths.project_saved_dir(), "Capture", "formal-result.txt"), "w", encoding="utf-8") as f:
+                f.write("x={0:.1f} y={1:.1f} z={2:.1f} fuel={3:.2f}\n".format(loc.x, loc.y, loc.z, STATE["fuel"]))
+            unreal.SystemLibrary.quit_editor()
+            STATE["capture_step"] = 3
 
     if STATE["capture"]:
         STATE["capture_t"] += dt

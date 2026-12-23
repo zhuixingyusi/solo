@@ -5,7 +5,7 @@
 ## 打开
 
 1. 用 Unreal Engine 5.8 打开 `RoadTripUE/RoadTripUE.uproject`。
-2. 打开后直接 Play。默认地图是 `Lvl_RoadTrip`。进入游戏后会生成公路、加油站、观景点和路况，并使用模板旅行车。
+2. 打开后直接 Play。默认地图是 `Lvl_RoadTrip`。地图里已经铺好平原、山地、海岸、公路、加油站、观景点和路况，并使用模板旅行车。
 
 ## 操作
 
