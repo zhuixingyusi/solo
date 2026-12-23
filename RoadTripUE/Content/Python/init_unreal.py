@@ -401,16 +401,20 @@ def tick_inner(dt):
     if not world:
         return
     if not STATE.get("editor_view_set"):
-        try:
-            editor_world = unreal.EditorLevelLibrary.get_editor_world()
-        except Exception:
-            editor_world = None
-        if editor_world and "Lvl_RoadTrip" in editor_world.get_name() and not unreal.GameplayStatics.get_player_pawn(editor_world, 0):
-            unreal.EditorLevelLibrary.set_level_viewport_camera_info(
-                unreal.Vector(18800.0, 20250.0, 620.0),
-                unreal.Rotator(roll=0.0, pitch=-14.0, yaw=0.0),
-            )
+        cmd = unreal.SystemLibrary.get_command_line()
+        if "-game" in cmd:
             STATE["editor_view_set"] = True
+        else:
+            try:
+                editor_world = unreal.EditorLevelLibrary.get_editor_world()
+            except Exception:
+                editor_world = None
+            if editor_world and "Lvl_RoadTrip" in editor_world.get_name() and not unreal.GameplayStatics.get_player_pawn(editor_world, 0):
+                unreal.EditorLevelLibrary.set_level_viewport_camera_info(
+                    unreal.Vector(18800.0, 20250.0, 620.0),
+                    unreal.Rotator(roll=0.0, pitch=-14.0, yaw=0.0),
+                )
+                STATE["editor_view_set"] = True
     if not STATE["built"]:
         pawn = unreal.GameplayStatics.get_player_pawn(world, 0)
         pc = unreal.GameplayStatics.get_player_controller(world, 0)
@@ -519,8 +523,19 @@ def tick_inner(dt):
     update_flood(dt)
     apply_weather_look(world)
     if STATE["sun"]:
-        pitch = (STATE["time"] / 24.0) * 360.0 - 90.0
-        STATE["sun"].set_actor_rotation(unreal.Rotator(pitch, 35.0, 0.0), False)
+        hour = STATE["time"]
+        if 5.5 <= hour <= 18.5:
+            elevation = math.sin((hour - 6.0) / 12.0 * math.pi)
+            pitch = -12.0 - max(0.0, elevation) * 58.0
+        else:
+            pitch = 18.0
+        STATE["sun"].set_actor_rotation(unreal.Rotator(roll=0.0, pitch=pitch, yaw=35.0), False)
+        if not STATE.get("logged_sun"):
+            STATE["logged_sun"] = True
+            rot = STATE["sun"].get_actor_rotation()
+            unreal.log("RoadTrip sun rot pitch={0:.2f} yaw={1:.2f} roll={2:.2f} time={3:.2f}".format(
+                rot.pitch, rot.yaw, rot.roll, hour
+            ))
 
     weather_name = {"clear": "晴", "rain": "雨", "fog": "雾"}[STATE["weather"]]
     speed_kmh = pawn.get_velocity().length() * 0.036 if pawn else 0.0
